@@ -1,0 +1,7 @@
+target
+jobs
+models
+resultados
+docker-data
+docker/context
+.git

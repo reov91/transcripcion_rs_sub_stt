@@ -1,0 +1,32 @@
+services:
+  rs_sub_stt:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        CUDA_ARCH: ${CUDA_ARCH:-75}
+        NEMO_VERSION: ${NEMO_VERSION:-0.3.0}
+    image: rs_sub_stt:local
+    container_name: rs_sub_stt
+    ports:
+      - "127.0.0.1:${RS_SUB_STT_PORT:-8000}:8000"
+    volumes:
+      - ./jobs:/app/rs_sub_stt/jobs
+      - ${RESULTS_HOST_PATH:-./resultados}:/app/rs_sub_stt/resultados
+      - ${MODELS_HOST_PATH:-./models}:/app/rs_sub_stt/models
+      - ./docker-data/config:/app/rs_sub_stt/config
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8000"
+      TRANSCRIPTOR_MODELS_DIR: /app/rs_sub_stt/models
+      TRANSCRIPTOR_SETTINGS: /app/rs_sub_stt/config/settings.json
+      TRANSCRIPTOR_JOBS: /app/rs_sub_stt/jobs
+      TRANSCRIPTOR_OUTPUT_DIR: /app/rs_sub_stt/resultados
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped

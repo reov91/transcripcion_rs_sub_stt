@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Transcriptor local · audio y video → texto con hablantes</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#/nueva">Transcriptor local</a>
+      <nav class="nav">
+        <a href="#/nueva" data-nav="nueva">Nueva transcripción</a>
+        <a href="#/trabajos" data-nav="trabajos">Trabajos</a>
+        <a href="#/ajustes" data-nav="ajustes">Ajustes</a>
+        <a href="#/info" data-nav="info">Info</a>
+      </nav>
+      <span id="estado-entorno" class="pastilla pastilla-neutra">Comprobando…</span>
+    </div>
+  </header>
+
+  <main class="contenedor">
+
+    <!-- ================= VISTA: NUEVA TRANSCRIPCIÓN ================= -->
+    <section id="vista-nueva" class="vista">
+      <div class="cabecera-vista">
+        <h1>Nueva transcripción</h1>
+        <p class="subtitulo">Sube un audio o video y elige cómo procesarlo.</p>
+      </div>
+
+      <div class="tarjeta">
+        <form id="form-subida">
+          <label id="zona-soltar" class="zona-soltar" for="archivo">
+            <input id="archivo" name="file" type="file" accept="audio/*,video/*,.wav,.mp3,.flac,.ogg,.m4a,.mp4,.mkv,.mov,.flv,.webm" hidden>
+            <span class="zona-icono">⬆</span>
+            <span class="zona-texto">Arrastra un archivo aquí o <strong>haz clic para elegir</strong></span>
+            <span id="nombre-archivo" class="zona-archivo"></span>
+          </label>
+
+          <div class="opciones">
+            <div class="campo">
+              <label for="motor">Motor</label>
+              <select id="motor" name="motor">
+                <option value="auto" selected>Automático (GPU si está disponible)</option>
+                <option value="gpu">GPU · whisper-rs (CUDA)</option>
+                <option value="cpu">CPU · whisper.cpp</option>
+              </select>
+              <small id="motor-nota">GPU: ~3-5× más rápido. CPU: usa modelos ggml.</small>
+            </div>
+
+            <div class="campo">
+              <label for="modelo">Modelo de Whisper</label>
+              <select id="modelo" name="modelo">
+                {% for m in modelos %}
+                <option value="{{ m }}" {% if m == 'large-v3' %}selected{% endif %}>{{ m }}</option>
+                {% endfor %}
+              </select>
+              <small>Se listan los modelos descargados. <a href="#/ajustes">Administrar / descargar modelos</a>.</small>
+            </div>
+
+            <div class="campo">
+              <label for="idioma">Idioma</label>
+              <select id="idioma" name="idioma">
+                <option value="auto" selected>Detectar automáticamente</option>
+                {% for i in idiomas %}
+                <option value="{{ i }}">{{ i }}</option>
+                {% endfor %}
+              </select>
+            </div>
+
+            <div class="campo">
+              <label for="n_hablantes">Nº de hablantes (opcional)</label>
+              <input id="n_hablantes" name="n_hablantes" type="number" min="2" max="64" placeholder="Automático" class="input-num">
+              <small>NeMo llega a 8 voces; si hablaron más, indica el nº aprox. o deja Auto.</small>
+            </div>
+
+            <div class="campo campo-check">
+              <label class="check">
+                <input id="diarizar" name="diarizar" type="checkbox" checked>
+                <span>Separar hablantes</span>
+              </label>
+              <label class="check">
+                <input id="reagrupar" name="reagrupar" type="checkbox" checked>
+                <span>Reagrupar voces con embeddings (recomendado)</span>
+              </label>
+              <label class="check">
+                <input id="offline" name="offline" type="checkbox" checked>
+                <span>Diarización offline (audios cortos)</span>
+              </label>
+              <label class="check">
+                <input id="separado" name="separado" type="checkbox" checked>
+                <span>Generar también un SRT por hablante</span>
+              </label>
+            </div>
+          </div>
+
+          <button id="btn-procesar" type="submit" class="boton">Transcribir</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- ================= VISTA: TRABAJOS ================= -->
+    <section id="vista-trabajos" class="vista oculto">
+      <div class="cabecera-vista cabecera-fila">
+        <div>
+          <h1>Trabajos</h1>
+          <p class="subtitulo">Peticiones enviadas y su estado.</p>
+        </div>
+        <a class="boton boton-secundario boton-auto" href="#/nueva">+ Nueva transcripción</a>
+      </div>
+
+      <div id="lista-trabajos" class="lista-trabajos"></div>
+      <div id="trabajos-vacio" class="tarjeta vacio oculto">
+        Todavía no hay trabajos. <a href="#/nueva">Crea el primero</a>.
+      </div>
+    </section>
+
+    <!-- ================= VISTA: DETALLE ================= -->
+    <section id="vista-detalle" class="vista oculto">
+      <a class="volver" href="#/trabajos">← Volver a trabajos</a>
+
+      <div id="panel-job" class="tarjeta">
+        <div class="job-cabecera">
+          <div>
+            <h2 id="job-titulo">Cargando…</h2>
+            <p id="job-detalle" class="subtitulo"></p>
+          </div>
+          <span id="job-estado" class="pastilla pastilla-proceso">—</span>
+        </div>
+
+        <div id="job-progreso-bloque">
+          <div class="barra">
+            <div id="barra-progreso" class="barra-relleno" style="width:0%"></div>
+          </div>
+          <div class="linea-progreso">
+            <span id="job-porcentaje">0 %</span>
+            <span id="job-audio"></span>
+            <span id="job-eta"></span>
+          </div>
+          <p id="job-mensaje" class="mensaje-job"></p>
+
+          <ol id="pasos" class="pasos">
+            <li data-paso="extrayendo_audio">Extraer audio</li>
+            <li data-paso="transcribiendo">Transcribir</li>
+            <li data-paso="diarizando">Separar hablantes</li>
+            <li data-paso="uniendo">Unir resultados</li>
+            <li data-paso="empaquetando">Empaquetar</li>
+          </ol>
+        </div>
+
+        <pre id="job-error" class="error oculto"></pre>
+      </div>
+
+      <div id="card-hablantes" class="tarjeta oculto">
+        <div class="resultado-cabecera">
+          <div>
+            <h3>Hablantes</h3>
+            <p class="subtitulo">Renombra cada voz y guarda para regenerar SRT, ASS y JSON.</p>
+          </div>
+          <button id="btn-guardar-hablantes" type="button" class="boton boton-secundario boton-auto">Guardar nombres</button>
+        </div>
+        <div id="lista-hablantes" class="lista-hablantes"></div>
+        <p id="hablantes-msg" class="mensaje-job"></p>
+      </div>
+
+      <div id="resultado" class="tarjeta oculto">
+        <div class="resultado-cabecera">
+          <div>
+            <h3>Resultados</h3>
+            <p id="nota-diarizacion" class="nota oculto"></p>
+          </div>
+          <a id="btn-zip" class="boton boton-secundario boton-auto" href="#">Descargar todo (.zip)</a>
+        </div>
+
+        <div class="resultado-grid">
+          <ul id="lista-archivos" class="lista-archivos"></ul>
+          <div class="preview-wrap">
+            <div class="preview-head">
+              <span id="preview-nombre">Selecciona un archivo</span>
+              <a id="preview-download" class="preview-descarga oculto" href="#">Descargar</a>
+            </div>
+            <pre id="preview-contenido" class="preview-contenido">Elige un archivo de la lista para ver su contenido.</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= VISTA: AJUSTES ================= -->
+    <section id="vista-ajustes" class="vista oculto">
+      <div class="cabecera-vista">
+        <h1>Ajustes</h1>
+        <p class="subtitulo">Ubicación de los modelos: whisper.cpp (ggml), NeMo y Wespeaker (ONNX).</p>
+      </div>
+
+      <div class="tarjeta">
+        <form id="form-ajustes">
+          <div class="campo">
+            <label for="set-models-dir">Directorio base de modelos</label>
+            <input id="set-models-dir" class="input-texto" type="text" placeholder="/modelos" autocomplete="off">
+            <small>Estructura esperada: <code>whisper.cpp/</code>, <code>nemo/</code>, <code>wespeaker/</code> (con <code>speaker-embedding.onnx</code>).</small>
+          </div>
+
+          <details class="avanzado">
+            <summary>Rutas específicas (opcional; si están vacías se derivan del directorio base)</summary>
+            <div class="opciones opciones-una">
+              <div class="campo">
+                <label for="set-whisper-cpp">Modelos whisper.cpp (ggml-*.bin)</label>
+                <input id="set-whisper-cpp" class="input-texto" type="text" autocomplete="off">
+              </div>
+              <div class="campo">
+                <label for="set-nemo-model">Archivo del modelo NeMo (.gguf)</label>
+                <input id="set-nemo-model" class="input-texto" type="text" autocomplete="off">
+              </div>
+              <div class="campo">
+                <label for="set-wespeaker">Wespeaker (directorio o .onnx)</label>
+                <input id="set-wespeaker" class="input-texto" type="text" autocomplete="off">
+              </div>
+            </div>
+          </details>
+
+          <div class="ajustes-acciones">
+            <button id="btn-guardar-ajustes" type="submit" class="boton boton-auto">Guardar</button>
+            <span id="ajustes-msg" class="mensaje-job"></span>
+          </div>
+        </form>
+      </div>
+
+      <div class="tarjeta">
+        <h3 class="historial-titulo">Modelos</h3>
+        <p class="subtitulo">Transcripción (Whisper ggml), diarización y embeddings. Descarga recomendados, importa un archivo local o usa los existentes.</p>
+        <p class="modelos-dir">Carpeta de modelos: <code id="modelos-dir"></code></p>
+        <p class="modelos-dir">Rutas de búsqueda: <code id="modelos-rutas"></code></p>
+        <div class="modelos-herramientas">
+          <input id="buscar-modelos" class="input-texto" type="search" placeholder="Buscar modelo por nombre, archivo o ruta..." autocomplete="off">
+          <input id="archivo-modelo-local" type="file" accept=".bin,.gguf" hidden>
+          <button id="btn-importar-modelo-local" type="button" class="boton boton-secundario boton-auto">Agregar archivo local…</button>
+          <span id="modelos-msg" class="mensaje-job"></span>
+        </div>
+        <div id="lista-modelos" class="modelos-lista"></div>
+      </div>
+
+      <div class="tarjeta">
+        <h3 class="historial-titulo">Estado de los modelos</h3>
+        <div id="estado-modelos" class="estado-modelos"></div>
+        <p id="ajustes-ruta" class="subtitulo"></p>
+      </div>
+    </section>
+
+    <!-- ================= VISTA: INFO ================= -->
+    <section id="vista-info" class="vista oculto">
+      <div class="cabecera-vista">
+        <h1>Info</h1>
+        <p class="subtitulo">Cómo funciona el proceso, qué modelos intervienen y qué pasa si falta alguno.</p>
+      </div>
+
+      <div class="tarjeta info-bloque">
+        <h3 class="historial-titulo">Cómo funciona el proceso</h3>
+        <ol class="info-lista">
+          <li><strong>Extraer audio:</strong> <code>ffmpeg</code> convierte el archivo a WAV 16 kHz mono.</li>
+          <li><strong>Transcribir:</strong> el modelo <strong>Whisper</strong> elegido genera texto y marcas de tiempo.</li>
+          <li><strong>Diarizar (opcional):</strong> <strong>NeMo</strong> detecta turnos de cada hablante sobre el audio.</li>
+          <li><strong>Reagrupar voces (opcional):</strong> <strong>Wespeaker</strong> calcula embeddings de voz y reagrupa los turnos.</li>
+          <li><strong>Unir y empaquetar:</strong> se cruzan textos con hablantes y se generan SRT, ASS, JSON, TXT y ZIP.</li>
+        </ol>
+      </div>
+
+      <div class="tarjeta info-bloque">
+        <h3 class="historial-titulo">Tipos de modelos</h3>
+        <table class="info-tabla">
+          <thead>
+            <tr><th>Modelo</th><th>Función</th><th>¿Cuándo se usa?</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Whisper</strong><br><span class="subtitulo">ggml-*.bin</span></td>
+              <td>Transcripción: audio → texto con timestamps.</td>
+              <td>Siempre. Es obligatorio para obtener una transcripción.</td>
+            </tr>
+            <tr>
+              <td><strong>NeMo</strong><br><span class="subtitulo">Nemotron-3-Diarization.q8_0.gguf</span></td>
+              <td>Diarización: separa turnos y asigna hablantes (hasta 8 voces).</td>
+              <td>Si <em>Separar hablantes</em> está activo.</td>
+            </tr>
+            <tr>
+              <td><strong>Wespeaker</strong><br><span class="subtitulo">speaker-embedding.onnx</span></td>
+              <td>Embeddings de voz para reagrupar hablantes cuando hay más de 8 o para mejorar la separación.</td>
+              <td>Si <em>Separar hablantes</em> y <em>Reagrupar voces</em> están activos y NeMo terminó bien.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="tarjeta info-bloque">
+        <h3 class="historial-titulo">Dependencias y aclaraciones</h3>
+        <ul class="info-lista">
+          <li><strong>NeMo no depende técnicamente de Whisper:</strong> son modelos independientes; NeMo solo analiza el audio para detectar quién habla. Pero en este flujo la transcripción es la base del resultado: sin Whisper (o un modelo de transcripción equivalente) no habría texto ni subtítulos que asociar a los hablantes.</li>
+          <li>Si falta el modelo <strong>Whisper</strong>, no se puede procesar el trabajo.</li>
+          <li>Si falta o falla <strong>NeMo</strong>, el trabajo continúa solo con la transcripción y queda una nota indicándolo.</li>
+          <li>Si falta o falla <strong>Wespeaker</strong>, se usa la salida de NeMo sin reagrupar.</li>
+          <li>Si desactivas <em>Separar hablantes</em>, no se usan NeMo ni Wespeaker.</li>
+          <li>Si desactivas <em>Reagrupar voces</em>, los hablantes los define directamente NeMo.</li>
+          <li>El campo <strong>Nº de hablantes</strong> solo afecta a la reagrupación con Wespeaker.</li>
+        </ul>
+      </div>
+
+      <div class="tarjeta info-bloque">
+        <h3 class="historial-titulo">Resultados y salidas</h3>
+        <ul class="info-lista">
+          <li>Los archivos finales quedan también en <code>resultados/&lt;nombre_video&gt;__&lt;timestamp&gt;/</code>.</li>
+          <li>Los archivos internos (<code>hablantes.rttm</code>, <code>hablantes_nemo.rttm</code>, <code>revision.txt</code>) se guardan en <code>jobs/&lt;id&gt;/.internal/</code> y no se incluyen en la descarga.</li>
+          <li>Los modelos se administran desde <strong>Ajustes → Modelos</strong>: descargar, importar archivo local o detectar existentes.</li>
+        </ul>
+      </div>
+    </section>
+
+    <p class="pie">Se ejecuta solo en tu equipo (127.0.0.1). Nada se envía a internet.</p>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

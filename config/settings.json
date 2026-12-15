@@ -1,0 +1,7 @@
+{
+  "models_dir": "",
+  "whisper_cpp_models_dir": "",
+  "faster_whisper_model": "",
+  "nemo_model": "",
+  "wespeaker_model": ""
+}
